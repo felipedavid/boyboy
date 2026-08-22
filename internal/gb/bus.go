@@ -9,7 +9,7 @@ type Bus struct {
 	VRAM [0x2000]byte // 0x8000-0x9FFF
 	WRAM [0x2000]byte // 0xC000-0xDFFF, mirrored at 0xE000-0xFDFF
 	OAM  [0xA0]byte   // 0xFE00-0xFE9F
-	IO   [0x80]byte   // 0xFF00-0xFF7F, stubbed until timer/PPU/joypad land
+	IO   [0x80]byte   // 0xFF00-0xFF7F
 	HRAM [0x7F]byte   // 0xFF80-0xFFFE
 	IE   byte         // 0xFFFF
 
@@ -27,6 +27,9 @@ type Bus struct {
 	ppuDots     int
 	windowLine  int // internal window line counter; only advances on lines the window actually drew
 	Framebuffer [ScreenW * ScreenH]byte
+
+	// Joypad state (see joypad.go), driven by SetButton.
+	joypad joypadState
 }
 
 func (b *Bus) Read(addr uint16) byte {
@@ -45,6 +48,8 @@ func (b *Bus) Read(addr uint16) byte {
 		return b.OAM[addr-0xFE00]
 	case addr < 0xFF00: // unusable
 		return 0xFF
+	case addr == 0xFF00: // P1/JOYP: computed from select bits + held buttons
+		return b.readP1()
 	case addr < 0xFF80:
 		return b.IO[addr-0xFF00]
 	case addr < 0xFFFF:
@@ -70,6 +75,8 @@ func (b *Bus) Write(addr uint16, value byte) {
 		b.OAM[addr-0xFE00] = value
 	case addr < 0xFF00: // unusable
 		return
+	case addr == 0xFF00: // P1/JOYP: only the select bits (4-5) are writable
+		b.IO[ioP1] = value & 0x30
 	case addr == 0xFF04: // DIV: any write resets the counter to 0
 		b.resetDIV()
 	case addr == 0xFF41: // STAT: bits 0-2 are PPU-owned, bit 7 always reads 1
