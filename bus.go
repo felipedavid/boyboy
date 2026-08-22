@@ -1,0 +1,65 @@
+package main
+
+// Bus is the Game Boy's 16-bit memory map. The CPU (and everything else)
+// only ever reads/writes through here — it never touches Cart/VRAM/WRAM/etc
+// directly, so this is the one place that knows how addresses route.
+type Bus struct {
+	Cart *Cartridge
+
+	VRAM [0x2000]byte // 0x8000-0x9FFF
+	WRAM [0x2000]byte // 0xC000-0xDFFF, mirrored at 0xE000-0xFDFF
+	OAM  [0xA0]byte   // 0xFE00-0xFE9F
+	IO   [0x80]byte   // 0xFF00-0xFF7F, stubbed until timer/PPU/joypad land
+	HRAM [0x7F]byte   // 0xFF80-0xFFFE
+	IE   byte         // 0xFFFF
+}
+
+func (b *Bus) Read(addr uint16) byte {
+	switch {
+	case addr < 0x8000: // ROM, banked
+		return b.Cart.Read(addr)
+	case addr < 0xA000:
+		return b.VRAM[addr-0x8000]
+	case addr < 0xC000: // cartridge RAM, banked
+		return b.Cart.Read(addr)
+	case addr < 0xE000:
+		return b.WRAM[addr-0xC000]
+	case addr < 0xFE00: // echo of 0xC000-0xDDFF
+		return b.WRAM[addr-0xE000]
+	case addr < 0xFEA0:
+		return b.OAM[addr-0xFE00]
+	case addr < 0xFF00: // unusable
+		return 0xFF
+	case addr < 0xFF80:
+		return b.IO[addr-0xFF00]
+	case addr < 0xFFFF:
+		return b.HRAM[addr-0xFF80]
+	default: // 0xFFFF
+		return b.IE
+	}
+}
+
+func (b *Bus) Write(addr uint16, value byte) {
+	switch {
+	case addr < 0x8000:
+		b.Cart.Write(addr, value)
+	case addr < 0xA000:
+		b.VRAM[addr-0x8000] = value
+	case addr < 0xC000:
+		b.Cart.Write(addr, value)
+	case addr < 0xE000:
+		b.WRAM[addr-0xC000] = value
+	case addr < 0xFE00:
+		b.WRAM[addr-0xE000] = value
+	case addr < 0xFEA0:
+		b.OAM[addr-0xFE00] = value
+	case addr < 0xFF00: // unusable
+		return
+	case addr < 0xFF80:
+		b.IO[addr-0xFF00] = value
+	case addr < 0xFFFF:
+		b.HRAM[addr-0xFF80] = value
+	default: // 0xFFFF
+		b.IE = value
+	}
+}

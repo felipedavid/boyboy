@@ -1,5 +1,9 @@
 package main
 
 type GameBoy struct {
-	Cart *Cartridge
+	Bus *Bus
+}
+
+func NewGameBoy(cart *Cartridge) *GameBoy {
+	return &GameBoy{Bus: &Bus{Cart: cart}}
 }
