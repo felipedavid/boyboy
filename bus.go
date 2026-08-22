@@ -12,6 +12,13 @@ type Bus struct {
 	IO   [0x80]byte   // 0xFF00-0xFF7F, stubbed until timer/PPU/joypad land
 	HRAM [0x7F]byte   // 0xFF80-0xFFFE
 	IE   byte         // 0xFFFF
+
+	// Timer state (see timer.go). divCounter is the free-running 16-bit
+	// counter DIV is the high byte of; timaOverflow/timaOverflowCycles
+	// track the delayed TMA-reload-plus-interrupt after TIMA overflows.
+	divCounter         uint16
+	timaOverflow       bool
+	timaOverflowCycles int
 }
 
 func (b *Bus) Read(addr uint16) byte {
@@ -55,6 +62,8 @@ func (b *Bus) Write(addr uint16, value byte) {
 		b.OAM[addr-0xFE00] = value
 	case addr < 0xFF00: // unusable
 		return
+	case addr == 0xFF04: // DIV: any write resets the counter to 0
+		b.resetDIV()
 	case addr < 0xFF80:
 		b.IO[addr-0xFF00] = value
 	case addr < 0xFFFF:

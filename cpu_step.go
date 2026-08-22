@@ -46,30 +46,36 @@ func (c *CPU) Step() int {
 
 	pending := c.Bus.IE & c.Bus.IO[ioIF] & 0x1F
 
-	if c.Halted {
-		if pending != 0 {
+	var cycles int
+	switch {
+	case c.Halted && pending == 0:
+		cycles = 4
+	default:
+		if c.Halted {
 			c.Halted = false
+		}
+		if c.IME && pending != 0 {
+			cycles = c.serviceInterrupt(pending)
 		} else {
-			return 4
+			opcode := c.fetch8()
+			var entry *Opcode
+			if opcode == 0xCB {
+				entry = &cbOpcodes[c.fetch8()]
+			} else {
+				entry = &opcodes[opcode]
+			}
+			cycles = entry.Exec(c)
 		}
 	}
-
-	if c.IME && pending != 0 {
-		return c.serviceInterrupt(pending)
-	}
-
-	opcode := c.fetch8()
-	var entry *Opcode
-	if opcode == 0xCB {
-		entry = &cbOpcodes[c.fetch8()]
-	} else {
-		entry = &opcodes[opcode]
-	}
-	cycles := entry.Exec(c)
 
 	if imeToEnable {
 		c.IME = true
 	}
+
+	// Every other timed component (timer now, PPU/APU later) advances in
+	// lockstep with the CPU here, so Step stays the single atomic unit a
+	// debugger steps the whole machine by -- not just the CPU.
+	c.Bus.Tick(cycles)
 	return cycles
 }
 
