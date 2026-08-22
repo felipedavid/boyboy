@@ -33,31 +33,41 @@ const (
 )
 
 const (
-	cpuClockHz     = 4194304
-	apuSampleRate  = 44100
-	frameSeqPeriod = cpuClockHz / 512 // 8192 T-cycles between frame-sequencer steps
+	cpuClockHz    = 4194304
+	apuSampleRate = 44100
 )
 
 // tickAPU advances the APU by the given number of T-cycles: channel
-// frequency timers and the 512Hz frame sequencer (length/envelope/sweep)
+// frequency timers, the 512Hz frame sequencer (length/envelope/sweep)
 // while powered, and -- regardless of power state, so the output stream
 // never starves -- a fixed-point accumulator that emits a mixed L/R sample
 // into apuAudioBuf whenever enough T-cycles have elapsed for one
 // apuSampleRate tick (Bresenham-style resampling, same lockstep-with-CPU
 // philosophy as the timer/PPU).
+//
+// The frame sequencer is driven by bit 12 of the *same* free-running
+// divCounter DIV is the high byte of (falling edge = 8192 T-cycles = 512Hz),
+// not an independent counter -- real hardware's next sequencer edge is
+// always at a fixed DIV-relative phase, unaffected by when NR52 power was
+// last toggled. Bus.Tick already advanced divCounter through this call's
+// `cycles` T-cycles before calling here, so this reconstructs that same
+// trajectory from its ending value to detect the edges (equivalent to
+// hooking in during the original loop, without touching timer.go).
 func (b *Bus) tickAPU(cycles int) {
+	div := b.divCounter - uint16(cycles)
+
 	for i := 0; i < cycles; i++ {
 		if b.apuPowered {
 			b.apuCh1.tick()
 			b.apuCh2.tick()
 			b.apuCh3.tick(&b.waveRAM)
 			b.apuCh4.tick()
+		}
 
-			b.apuFrameSeqCounter++
-			if b.apuFrameSeqCounter >= frameSeqPeriod {
-				b.apuFrameSeqCounter = 0
-				b.stepFrameSequencer()
-			}
+		oldDiv := div
+		div++
+		if b.apuPowered && oldDiv&0x1000 != 0 && div&0x1000 == 0 {
+			b.stepFrameSequencer()
 		}
 
 		b.apuSampleAcc += apuSampleRate
@@ -155,6 +165,20 @@ func clampSample(v float32) float32 {
 	default:
 		return v
 	}
+}
+
+// waveRAMIndex resolves a CPU access to 0xFF30-0xFF3F to the byte index
+// actually touched. While channel 3 is enabled, real hardware redirects
+// any access to the byte the waveform generator is currently reading
+// instead of the requested address (only correct if the access happens to
+// land exactly when channel 3 itself reads that byte -- this is a known
+// simplification, not full per-T-cycle accuracy; see dmg_sound
+// 09/10/12-wave-*-while-on, which need that exact timing).
+func (b *Bus) waveRAMIndex(addr uint16) uint16 {
+	if b.apuCh3.enabled {
+		return uint16(b.apuCh3.position / 2)
+	}
+	return addr - 0xFF30
 }
 
 // DrainAudio returns every interleaved L,R sample generated since the last
@@ -268,8 +292,12 @@ func (b *Bus) writeAPURegister(reg byte, value byte) {
 
 	switch reg {
 	case ioNR10:
+		newDirection := value&0x08 != 0
+		if b.apuCh1.sweepDirection && !newDirection && b.apuCh1.sweepNegateCalc {
+			b.apuCh1.enabled = false
+		}
 		b.apuCh1.sweepPace = (value >> 4) & 0x07
-		b.apuCh1.sweepDirection = value&0x08 != 0
+		b.apuCh1.sweepDirection = newDirection
 		b.apuCh1.sweepShift = value & 0x07
 	case ioNR11:
 		b.apuCh1.duty = value >> 6
@@ -286,9 +314,9 @@ func (b *Bus) writeAPURegister(reg byte, value byte) {
 		b.apuCh1.freq = (b.apuCh1.freq & 0x0700) | uint16(value)
 	case ioNR14:
 		b.apuCh1.freq = (b.apuCh1.freq & 0x00FF) | (uint16(value&0x07) << 8)
-		b.apuCh1.lengthEnabled = value&0x40 != 0
+		b.applyLengthEnable(&b.apuCh1.lengthEnabled, &b.apuCh1.lengthCounter, &b.apuCh1.enabled, value&0x40 != 0)
 		if value&0x80 != 0 {
-			b.apuCh1.trigger()
+			b.apuCh1.trigger(b.apuFrameSeqStep%2 == 1)
 		}
 
 	case ioNR21:
@@ -306,9 +334,9 @@ func (b *Bus) writeAPURegister(reg byte, value byte) {
 		b.apuCh2.freq = (b.apuCh2.freq & 0x0700) | uint16(value)
 	case ioNR24:
 		b.apuCh2.freq = (b.apuCh2.freq & 0x00FF) | (uint16(value&0x07) << 8)
-		b.apuCh2.lengthEnabled = value&0x40 != 0
+		b.applyLengthEnable(&b.apuCh2.lengthEnabled, &b.apuCh2.lengthCounter, &b.apuCh2.enabled, value&0x40 != 0)
 		if value&0x80 != 0 {
-			b.apuCh2.trigger()
+			b.apuCh2.trigger(b.apuFrameSeqStep%2 == 1)
 		}
 
 	case ioNR30:
@@ -324,9 +352,9 @@ func (b *Bus) writeAPURegister(reg byte, value byte) {
 		b.apuCh3.freq = (b.apuCh3.freq & 0x0700) | uint16(value)
 	case ioNR34:
 		b.apuCh3.freq = (b.apuCh3.freq & 0x00FF) | (uint16(value&0x07) << 8)
-		b.apuCh3.lengthEnabled = value&0x40 != 0
+		b.applyLengthEnable(&b.apuCh3.lengthEnabled, &b.apuCh3.lengthCounter, &b.apuCh3.enabled, value&0x40 != 0)
 		if value&0x80 != 0 {
-			b.apuCh3.trigger()
+			b.apuCh3.trigger(b.apuFrameSeqStep%2 == 1)
 		}
 
 	case ioNR41:
@@ -344,9 +372,25 @@ func (b *Bus) writeAPURegister(reg byte, value byte) {
 		b.apuCh4.widthMode = value&0x08 != 0
 		b.apuCh4.divisorCode = value & 0x07
 	case ioNR44:
-		b.apuCh4.lengthEnabled = value&0x40 != 0
+		b.applyLengthEnable(&b.apuCh4.lengthEnabled, &b.apuCh4.lengthCounter, &b.apuCh4.enabled, value&0x40 != 0)
 		if value&0x80 != 0 {
-			b.apuCh4.trigger()
+			b.apuCh4.trigger(b.apuFrameSeqStep%2 == 1)
+		}
+	}
+}
+
+// applyLengthEnable sets a channel's length-enable flag and reproduces the
+// real hardware's "extra length clock" quirk: if length-enable transitions
+// 0->1 while the frame sequencer's *next* step won't naturally clock length
+// (an odd step), the length counter is clocked immediately, potentially
+// disabling the channel right there (see dmg_sound 03-trigger).
+func (b *Bus) applyLengthEnable(lengthEnabled *bool, lengthCounter *int, enabled *bool, newEnabled bool) {
+	prevEnabled := *lengthEnabled
+	*lengthEnabled = newEnabled
+	if !prevEnabled && newEnabled && b.apuFrameSeqStep%2 == 1 && *lengthCounter > 0 {
+		*lengthCounter--
+		if *lengthCounter == 0 {
+			*enabled = false
 		}
 	}
 }
@@ -371,7 +415,6 @@ func (b *Bus) writeNR52(value byte) {
 
 	if !b.apuPowered && on {
 		b.apuFrameSeqStep = 0
-		b.apuFrameSeqCounter = 0
 	}
 
 	b.apuPowered = on
@@ -413,6 +456,7 @@ type squareChannel struct {
 	sweepPace       byte
 	sweepDirection  bool
 	sweepShift      byte
+	sweepNegateCalc bool // a decrease-mode sweep calc has run since the last trigger
 }
 
 func squarePeriod(freq uint16) int { return (2048 - int(freq)) * 4 }
@@ -470,6 +514,16 @@ func sweepTarget(freq uint16, decrease bool, shift byte) uint16 {
 	return freq + delta
 }
 
+// sweepCalc wraps sweepTarget and records that a decrease-mode calculation
+// happened, since clearing the negate bit after one (until the next
+// trigger) disables the channel outright -- see 05-sweep-details.
+func (c *squareChannel) sweepCalc() uint16 {
+	if c.sweepDirection {
+		c.sweepNegateCalc = true
+	}
+	return sweepTarget(c.sweepShadowFreq, c.sweepDirection, c.sweepShift)
+}
+
 // stepSweep is only meaningful for channel 1; channel 2's sweepPace/shift
 // stay zero forever since nothing ever writes NR20 (it doesn't exist), so
 // this is a harmless no-op if called on channel 2.
@@ -491,7 +545,7 @@ func (c *squareChannel) stepSweep() {
 		return
 	}
 
-	newFreq := sweepTarget(c.sweepShadowFreq, c.sweepDirection, c.sweepShift)
+	newFreq := c.sweepCalc()
 	if newFreq > 2047 {
 		c.enabled = false
 		return
@@ -499,19 +553,22 @@ func (c *squareChannel) stepSweep() {
 	if c.sweepShift != 0 {
 		c.sweepShadowFreq = newFreq
 		c.freq = newFreq
-		if sweepTarget(c.sweepShadowFreq, c.sweepDirection, c.sweepShift) > 2047 {
+		if c.sweepCalc() > 2047 {
 			c.enabled = false
 		}
 	}
 }
 
-func (c *squareChannel) trigger() {
+func (c *squareChannel) trigger(extraLengthClock bool) {
 	c.enabled = c.dacOn
 	c.freqTimer = squarePeriod(c.freq)
 	c.envelopeTimer = c.envelopePace
 	c.volume = c.envelopeInitial
 	if c.lengthCounter == 0 {
 		c.lengthCounter = 64
+		if c.lengthEnabled && extraLengthClock {
+			c.lengthCounter--
+		}
 	}
 
 	c.sweepShadowFreq = c.freq
@@ -520,7 +577,8 @@ func (c *squareChannel) trigger() {
 		c.sweepTimer = 8
 	}
 	c.sweepEnabled = c.sweepPace != 0 || c.sweepShift != 0
-	if c.sweepShift != 0 && sweepTarget(c.sweepShadowFreq, c.sweepDirection, c.sweepShift) > 2047 {
+	c.sweepNegateCalc = false
+	if c.sweepShift != 0 && c.sweepCalc() > 2047 {
 		c.enabled = false
 	}
 }
@@ -579,12 +637,15 @@ func (c *waveChannel) stepLength() {
 	}
 }
 
-func (c *waveChannel) trigger() {
+func (c *waveChannel) trigger(extraLengthClock bool) {
 	c.enabled = c.dacOn
 	c.freqTimer = wavePeriod(c.freq)
 	c.position = 0
 	if c.lengthCounter == 0 {
 		c.lengthCounter = 256
+		if c.lengthEnabled && extraLengthClock {
+			c.lengthCounter--
+		}
 	}
 }
 
@@ -668,7 +729,7 @@ func (c *noiseChannel) stepEnvelope() {
 	}
 }
 
-func (c *noiseChannel) trigger() {
+func (c *noiseChannel) trigger(extraLengthClock bool) {
 	c.enabled = c.dacOn
 	c.lfsr = 0x7FFF
 	c.freqTimer = c.period()
@@ -676,6 +737,9 @@ func (c *noiseChannel) trigger() {
 	c.volume = c.envelopeInitial
 	if c.lengthCounter == 0 {
 		c.lengthCounter = 64
+		if c.lengthEnabled && extraLengthClock {
+			c.lengthCounter--
+		}
 	}
 }
 
