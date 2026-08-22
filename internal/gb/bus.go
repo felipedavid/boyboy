@@ -25,6 +25,7 @@ type Bus struct {
 	// pixel (160x144, row-major); a full frame is ready when LY reaches
 	// 144 (VBlank interrupt fires the same cycle).
 	ppuDots     int
+	windowLine  int // internal window line counter; only advances on lines the window actually drew
 	Framebuffer [ScreenW * ScreenH]byte
 }
 

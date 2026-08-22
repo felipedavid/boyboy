@@ -1,5 +1,7 @@
 package gb
 
+import "sort"
+
 // I/O register offsets (within Bus.IO, i.e. addr-0xFF00) for the PPU.
 const (
 	ioLCDC = 0x40
@@ -108,6 +110,7 @@ func (b *Bus) tickPPU(cycles int) {
 				ly := b.IO[ioLY] + 1
 				if ly == linesTotal {
 					ly = 0
+					b.windowLine = 0
 				}
 				b.IO[ioLY] = ly
 				b.updateLYC()
@@ -132,15 +135,218 @@ func (b *Bus) tickPPU(cycles int) {
 }
 
 // renderScanline fills Framebuffer's row `ly` with background/window/sprite
-// pixels. TODO(milestone-4): stub until tile/sprite rendering lands --
-// currently just clears the row so Framebuffer always holds a defined
-// value.
+// pixels: a fixed per-line compositing pass (background, then window, then
+// sprites), not a pixel-FIFO -- PLAN.md explicitly allows this for a
+// scanline-based renderer.
 func (b *Bus) renderScanline(ly byte) {
 	if ly >= ScreenH {
 		return
 	}
-	row := b.Framebuffer[int(ly)*ScreenW : int(ly)*ScreenW+ScreenW]
-	for i := range row {
-		row[i] = 0
+
+	var shade [ScreenW]byte   // final post-palette shade (0-3) per pixel
+	var colorID [ScreenW]byte // raw BG/window color ID (0-3), pre-palette -- needed for sprite priority
+
+	lcdc := b.IO[ioLCDC]
+	if lcdc&0x01 != 0 { // BG/window enable; off draws neither (screen shows shade 0)
+		b.renderBackground(ly, shade[:], colorID[:])
+		b.renderWindow(ly, shade[:], colorID[:])
+	}
+	if lcdc&0x02 != 0 { // OBJ (sprite) enable
+		b.renderSprites(ly, shade[:], colorID[:])
+	}
+
+	copy(b.Framebuffer[int(ly)*ScreenW:int(ly)*ScreenW+ScreenW], shade[:])
+}
+
+// tilePixelColorID returns the raw 2-bit color ID (0-3) of pixel (px,py)
+// within an 8x8 tile, looking up the two bitplane bytes for row py and
+// combining them per the standard GB tile format. Sprites always pass
+// signedAddressing=false (they're unsigned-only regardless of LCDC bit4);
+// BG/window pass it per LCDC bit4.
+func (b *Bus) tilePixelColorID(tileIndex byte, px, py int, signedAddressing bool) byte {
+	var tileAddr uint16
+	if signedAddressing {
+		tileAddr = uint16(int32(0x9000) + int32(int8(tileIndex))*16)
+	} else {
+		tileAddr = 0x8000 + uint16(tileIndex)*16
+	}
+
+	rowAddr := tileAddr + uint16(py)*2
+	lo := b.VRAM[rowAddr-0x8000]
+	hi := b.VRAM[rowAddr+1-0x8000]
+
+	bit := 7 - px
+	return ((hi>>uint(bit))&1)<<1 | ((lo >> uint(bit)) & 1)
+}
+
+// renderBackground draws the scrolled (SCY/SCX) background layer for
+// scanline ly, recording both the post-BGP shade and the raw color ID
+// (colorID 0 is what sprite BG-priority checks against).
+func (b *Bus) renderBackground(ly byte, shade, colorID []byte) {
+	lcdc := b.IO[ioLCDC]
+	mapBase := uint16(0x9800)
+	if lcdc&0x08 != 0 {
+		mapBase = 0x9C00
+	}
+	signedAddressing := lcdc&0x10 == 0
+	bgp := b.IO[ioBGP]
+
+	srcY := (int(b.IO[ioSCY]) + int(ly)) & 0xFF
+	tileRow := srcY / 8
+	py := srcY % 8
+
+	for x := 0; x < ScreenW; x++ {
+		srcX := (int(b.IO[ioSCX]) + x) & 0xFF
+		tileCol := srcX / 8
+		px := srcX % 8
+
+		tileIndex := b.VRAM[mapBase+uint16(tileRow*32+tileCol)-0x8000]
+		cid := b.tilePixelColorID(tileIndex, px, py, signedAddressing)
+
+		colorID[x] = cid
+		shade[x] = (bgp >> (cid * 2)) & 0x3
+	}
+}
+
+// renderWindow overlays the window layer (its own tile map, unscrolled by
+// SCY/SCX, positioned by WY/WX) where LCDC bit5 enables it and WY<=ly. It
+// tracks its own internal line counter (b.windowLine), advancing only on
+// lines it actually draws, matching real hardware's window-fetcher
+// behavior when a game toggles the window on/off mid-frame.
+func (b *Bus) renderWindow(ly byte, shade, colorID []byte) {
+	lcdc := b.IO[ioLCDC]
+	if lcdc&0x20 == 0 {
+		return
+	}
+	if ly < b.IO[ioWY] {
+		return
+	}
+
+	wx := int(b.IO[ioWX]) - 7
+	if wx >= ScreenW {
+		return
+	}
+
+	mapBase := uint16(0x9800)
+	if lcdc&0x40 != 0 {
+		mapBase = 0x9C00
+	}
+	signedAddressing := lcdc&0x10 == 0
+	bgp := b.IO[ioBGP]
+
+	winY := b.windowLine
+	tileRow := winY / 8
+	py := winY % 8
+
+	drew := false
+	for x := 0; x < ScreenW; x++ {
+		wPixelX := x - wx
+		if wPixelX < 0 {
+			continue
+		}
+		tileCol := wPixelX / 8
+		px := wPixelX % 8
+
+		tileIndex := b.VRAM[mapBase+uint16(tileRow*32+tileCol)-0x8000]
+		cid := b.tilePixelColorID(tileIndex, px, py, signedAddressing)
+
+		colorID[x] = cid
+		shade[x] = (bgp >> (cid * 2)) & 0x3
+		drew = true
+	}
+
+	if drew {
+		b.windowLine++
+	}
+}
+
+// oamSprite is one OAM entry selected as visible on the scanline being
+// rendered, plus its OAM index (needed for the same-X priority tiebreak).
+type oamSprite struct {
+	y, x, tile, attr byte
+	oamIndex         int
+}
+
+// renderSprites overlays up to 10 sprites (OAM order, real hardware's
+// per-scanline limit) onto the row already holding background/window
+// pixels, respecting X-then-OAM-index priority between sprites and each
+// sprite's BG-priority attribute bit.
+func (b *Bus) renderSprites(ly byte, shade, colorID []byte) {
+	lcdc := b.IO[ioLCDC]
+	height := 8
+	if lcdc&0x04 != 0 {
+		height = 16
+	}
+
+	var visible []oamSprite
+	for i := 0; i < 40 && len(visible) < 10; i++ {
+		base := i * 4
+		y := b.OAM[base]
+		screenY := int(y) - 16
+		if int(ly) < screenY || int(ly) >= screenY+height {
+			continue
+		}
+		visible = append(visible, oamSprite{
+			y: y, x: b.OAM[base+1], tile: b.OAM[base+2], attr: b.OAM[base+3],
+			oamIndex: i,
+		})
+	}
+
+	// Draw lowest-priority (highest X, then highest OAM index) first, so
+	// higher-priority sprites are painted last and win overlaps.
+	sort.SliceStable(visible, func(i, j int) bool {
+		if visible[i].x != visible[j].x {
+			return visible[i].x > visible[j].x
+		}
+		return visible[i].oamIndex > visible[j].oamIndex
+	})
+
+	for _, s := range visible {
+		screenY := int(s.y) - 16
+		row := int(ly) - screenY
+		if s.attr&0x40 != 0 { // Y flip
+			row = height - 1 - row
+		}
+
+		tileIndex := s.tile
+		if height == 16 {
+			if row < 8 {
+				tileIndex = s.tile &^ 0x01
+			} else {
+				tileIndex = s.tile | 0x01
+				row -= 8
+			}
+		}
+
+		screenX := int(s.x) - 8
+		useOBP1 := s.attr&0x10 != 0
+		bgPriority := s.attr&0x80 != 0
+		xFlip := s.attr&0x20 != 0
+
+		pal := b.IO[ioOBP0]
+		if useOBP1 {
+			pal = b.IO[ioOBP1]
+		}
+
+		for col := 0; col < 8; col++ {
+			x := screenX + col
+			if x < 0 || x >= ScreenW {
+				continue
+			}
+			px := col
+			if xFlip {
+				px = 7 - col
+			}
+
+			cid := b.tilePixelColorID(tileIndex, px, row, false)
+			if cid == 0 {
+				continue // sprite color 0 is always transparent
+			}
+			if bgPriority && colorID[x] != 0 {
+				continue // BG/window opaque pixel wins
+			}
+
+			shade[x] = (pal >> (cid * 2)) & 0x3
+		}
 	}
 }
