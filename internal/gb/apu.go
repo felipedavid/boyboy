@@ -74,7 +74,14 @@ func (b *Bus) tickAPU(cycles int) {
 		if b.apuSampleAcc >= cpuClockHz {
 			b.apuSampleAcc -= cpuClockHz
 			l, r := b.mix()
-			b.apuAudioBuf = append(b.apuAudioBuf, l, r)
+			// raylib-go v0.60.1's generic UpdateAudioStream passes len(data)
+			// straight through as the C frameCount, which raudio.c then
+			// multiplies by the stream's channel count to size its memcpy --
+			// so a stereo interleaved slice makes it read/consume exactly
+			// 2x too much per push (silent OOB read, and playback runs at
+			// half real-time speed). Output mono to sidestep that binding
+			// bug entirely rather than fight it from the caller side.
+			b.apuAudioBuf = append(b.apuAudioBuf, (l+r)/2)
 		}
 	}
 }
@@ -181,9 +188,10 @@ func (b *Bus) waveRAMIndex(addr uint16) uint16 {
 	return addr - 0xFF30
 }
 
-// DrainAudio returns every interleaved L,R sample generated since the last
-// call and resets the internal buffer, mirroring how Bus.Framebuffer is
-// polled once per video frame -- just for audio.
+// DrainAudio returns every mono sample generated since the last call and
+// resets the internal buffer, mirroring how Bus.Framebuffer is polled once
+// per video frame -- just for audio. Mono, not stereo -- see the comment in
+// tickAPU on why.
 func (b *Bus) DrainAudio() []float32 {
 	buf := b.apuAudioBuf
 	b.apuAudioBuf = nil
