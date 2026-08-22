@@ -1,4 +1,4 @@
-package main
+package gb
 
 // tick advances every other timed component (the timer now, PPU/APU later)
 // by one M-cycle with no bus access -- an "internal" cycle real hardware
@@ -122,4 +122,17 @@ func (c *CPU) serviceInterrupt(pending byte) int {
 	c.tick() // 1 internal M-cycle loading PC with the vector
 
 	return 20
+}
+
+// Disassemble reads the instruction at addr (via the side-effect-free
+// Bus.Read, not the cycle-ticking rb) and returns its mnemonic and length
+// in bytes, for a debugger to render without disturbing emulator state.
+func Disassemble(bus *Bus, addr uint16) (mnemonic string, length uint16) {
+	op := bus.Read(addr)
+	if op == 0xCB {
+		entry := &cbOpcodes[bus.Read(addr+1)]
+		return entry.Mnemonic, 2
+	}
+	entry := &opcodes[op]
+	return entry.Mnemonic, uint16(entry.Length)
 }

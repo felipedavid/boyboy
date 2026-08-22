@@ -1,4 +1,4 @@
-package main
+package gb
 
 // Opcode is one entry in the dispatch table: enough metadata to disassemble
 // an instruction (Mnemonic, Length) plus the closure that executes it and

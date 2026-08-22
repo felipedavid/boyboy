@@ -1,4 +1,4 @@
-package main
+package gb
 
 import (
 	"os"
@@ -36,7 +36,7 @@ func TestBlarggCPUInstrs(t *testing.T) {
 			if tt.skip != "" {
 				t.Skip(tt.skip)
 			}
-			runBlarggROM(t, "roms/test/"+tt.file)
+			runBlarggROM(t, "../../roms/test/"+tt.file)
 		})
 	}
 }
@@ -51,7 +51,7 @@ func TestBlarggCPUInstrs(t *testing.T) {
 // not the CPU core (individual ROMs, including 11, pass standalone).
 func TestBlarggCPUInstrsCombined(t *testing.T) {
 	t.Skip("combined runner hangs after test 11 despite all 11 sub-tests passing individually; needs separate investigation")
-	runBlarggROM(t, "roms/test/cpu_instrs.gb")
+	runBlarggROM(t, "../../roms/test/cpu_instrs.gb")
 }
 
 func runBlarggROM(t *testing.T, romPath string) {

@@ -1,4 +1,4 @@
-package main
+package gb
 
 // operand8 and operand16 abstract "where does this instruction's data come
 // from/go to" (a register, (HL), an immediate, ...) so the same executor

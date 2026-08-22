@@ -1,4 +1,4 @@
-package main
+package gb
 
 import "testing"
 
@@ -8,7 +8,7 @@ import "testing"
 // exercises the same serial-output-capture technique as the cpu_instrs
 // checkpoint in cpu_instrs_test.go.
 func TestBlarggInstrTiming(t *testing.T) {
-	runBlarggROM(t, "roms/test/instr_timing.gb")
+	runBlarggROM(t, "../../roms/test/instr_timing.gb")
 }
 
 func TestBlarggMemTiming(t *testing.T) {
@@ -22,11 +22,11 @@ func TestBlarggMemTiming(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runBlarggROM(t, "roms/test/"+tt.file)
+			runBlarggROM(t, "../../roms/test/"+tt.file)
 		})
 	}
 }
 
 func TestBlarggMemTimingCombined(t *testing.T) {
-	runBlarggROM(t, "roms/test/mem_timing.gb")
+	runBlarggROM(t, "../../roms/test/mem_timing.gb")
 }

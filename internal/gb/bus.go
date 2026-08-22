@@ -1,4 +1,4 @@
-package main
+package gb
 
 // Bus is the Game Boy's 16-bit memory map. The CPU (and everything else)
 // only ever reads/writes through here — it never touches Cart/VRAM/WRAM/etc

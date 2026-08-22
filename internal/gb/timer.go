@@ -1,4 +1,4 @@
-package main
+package gb
 
 // I/O register offsets (within Bus.IO, i.e. addr-0xFF00) for the timer.
 const (

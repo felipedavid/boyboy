@@ -112,10 +112,11 @@ you can add later if you want the intro animation.)
 
 ## Milestone 6 — Display + Input frontend
 
-- Pick a Go windowing/graphics library that can blit a 160x144 buffer and
-  read keyboard state — [ebiten](https://ebitengine.org/) is the standard
-  choice for Go Game Boy emulators (cross-platform, simple pixel-buffer
-  API, active project). Add it as a dependency now (`go get`).
+- Use [raylib-go](https://github.com/gen2brain/raylib-go) (already pulled
+  in for the debugger UI) to blit the 160x144 framebuffer as a streamed
+  GPU texture and read keyboard state — one dependency covers both the
+  game window and the ImGui-based debugger (via `cimgui-go`'s raylib
+  backend), instead of adding a second windowing/audio stack.
 - Joypad register (`0xFF00`): map keyboard keys to Up/Down/Left/Right/A/B/
   Start/Select, wire button presses to the joypad interrupt.
 - Main loop: step the CPU, keep PPU/timer in lockstep by cycles consumed
