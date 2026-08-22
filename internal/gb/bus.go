@@ -19,6 +19,14 @@ type Bus struct {
 	divCounter         uint16
 	timaOverflow       bool
 	timaOverflowCycles int
+
+	// PPU state (see ppu.go). ppuDots is the dot (T-cycle) position within
+	// the current scanline. Framebuffer holds one 2-bit shade index per
+	// pixel (160x144, row-major); a full frame is ready when LY reaches
+	// 144 (VBlank interrupt fires the same cycle).
+	ppuDots     int
+	windowLine  int // internal window line counter; only advances on lines the window actually drew
+	Framebuffer [ScreenW * ScreenH]byte
 }
 
 func (b *Bus) Read(addr uint16) byte {
@@ -64,6 +72,10 @@ func (b *Bus) Write(addr uint16, value byte) {
 		return
 	case addr == 0xFF04: // DIV: any write resets the counter to 0
 		b.resetDIV()
+	case addr == 0xFF41: // STAT: bits 0-2 are PPU-owned, bit 7 always reads 1
+		b.IO[ioSTAT] = 0x80 | (b.IO[ioSTAT] & 0x07) | (value & 0x78)
+	case addr == 0xFF44: // LY: read-only, writes ignored
+		return
 	case addr < 0xFF80:
 		b.IO[addr-0xFF00] = value
 	case addr < 0xFFFF:

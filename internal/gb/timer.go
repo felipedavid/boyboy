@@ -48,6 +48,8 @@ func (b *Bus) Tick(cycles int) {
 			}
 		}
 	}
+
+	b.tickPPU(cycles)
 }
 
 // resetDIV implements the write-to-0xFF04 side effect: any write resets the
