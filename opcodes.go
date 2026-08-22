@@ -68,8 +68,8 @@ func buildOpcode(op byte) Opcode {
 			case y == 1:
 				return Opcode{"LD (nn),SP", 3, func(c *CPU) int {
 					addr := c.fetch16()
-					c.Bus.Write(addr, byte(c.SP))
-					c.Bus.Write(addr+1, byte(c.SP>>8))
+					c.wb(addr, byte(c.SP))
+					c.wb(addr+1, byte(c.SP>>8))
 					return 20
 				}}
 			case y == 2:
@@ -94,18 +94,18 @@ func buildOpcode(op byte) Opcode {
 			var name string
 			switch p {
 			case 0:
-				target, name = operand8{get: func(c *CPU) byte { return c.Bus.Read(c.BC()) }, set: func(c *CPU, v byte) { c.Bus.Write(c.BC(), v) }}, "(BC)"
+				target, name = operand8{get: func(c *CPU) byte { return c.rb(c.BC()) }, set: func(c *CPU, v byte) { c.wb(c.BC(), v) }}, "(BC)"
 			case 1:
-				target, name = operand8{get: func(c *CPU) byte { return c.Bus.Read(c.DE()) }, set: func(c *CPU, v byte) { c.Bus.Write(c.DE(), v) }}, "(DE)"
+				target, name = operand8{get: func(c *CPU) byte { return c.rb(c.DE()) }, set: func(c *CPU, v byte) { c.wb(c.DE(), v) }}, "(DE)"
 			case 2:
 				target, name = operand8{
-					get: func(c *CPU) byte { v := c.Bus.Read(c.HL()); c.SetHL(c.HL() + 1); return v },
-					set: func(c *CPU, v byte) { c.Bus.Write(c.HL(), v); c.SetHL(c.HL() + 1) },
+					get: func(c *CPU) byte { v := c.rb(c.HL()); c.SetHL(c.HL() + 1); return v },
+					set: func(c *CPU, v byte) { c.wb(c.HL(), v); c.SetHL(c.HL() + 1) },
 				}, "(HL+)"
 			default: // 3
 				target, name = operand8{
-					get: func(c *CPU) byte { v := c.Bus.Read(c.HL()); c.SetHL(c.HL() - 1); return v },
-					set: func(c *CPU, v byte) { c.Bus.Write(c.HL(), v); c.SetHL(c.HL() - 1) },
+					get: func(c *CPU) byte { v := c.rb(c.HL()); c.SetHL(c.HL() - 1); return v },
+					set: func(c *CPU, v byte) { c.wb(c.HL(), v); c.SetHL(c.HL() - 1) },
 				}, "(HL-)"
 			}
 			if q == 0 {
@@ -214,7 +214,7 @@ func buildOpcode(op byte) Opcode {
 			case y == 4:
 				return Opcode{"LDH (n),A", 2, func(c *CPU) int {
 					n := c.fetch8()
-					c.Bus.Write(0xFF00+uint16(n), c.A)
+					c.wb(0xFF00+uint16(n), c.A)
 					return 12
 				}}
 			case y == 5:
@@ -222,7 +222,7 @@ func buildOpcode(op byte) Opcode {
 			case y == 6:
 				return Opcode{"LDH A,(n)", 2, func(c *CPU) int {
 					n := c.fetch8()
-					c.A = c.Bus.Read(0xFF00 + uint16(n))
+					c.A = c.rb(0xFF00 + uint16(n))
 					return 12
 				}}
 			default: // 7
@@ -238,6 +238,7 @@ func buildOpcode(op byte) Opcode {
 			case 1:
 				return Opcode{"RETI", 1, func(c *CPU) int {
 					c.PC = c.pop16()
+					c.tick() // internal: loading PC
 					c.IME = true
 					return 16
 				}}
@@ -249,6 +250,7 @@ func buildOpcode(op byte) Opcode {
 			default: // 3
 				return Opcode{"LD SP,HL", 1, func(c *CPU) int {
 					c.SP = c.HL()
+					c.tick() // internal: 16-bit register-to-register transfer
 					return 8
 				}}
 			}
@@ -258,22 +260,22 @@ func buildOpcode(op byte) Opcode {
 				return Opcode{"JP " + condNames[y] + ",nn", 3, jp(cond[y], 16, 12)}
 			case y == 4:
 				return Opcode{"LD (C),A", 1, func(c *CPU) int {
-					c.Bus.Write(0xFF00+uint16(c.C), c.A)
+					c.wb(0xFF00+uint16(c.C), c.A)
 					return 8
 				}}
 			case y == 5:
 				return Opcode{"LD (nn),A", 3, func(c *CPU) int {
-					c.Bus.Write(c.fetch16(), c.A)
+					c.wb(c.fetch16(), c.A)
 					return 16
 				}}
 			case y == 6:
 				return Opcode{"LD A,(C)", 1, func(c *CPU) int {
-					c.A = c.Bus.Read(0xFF00 + uint16(c.C))
+					c.A = c.rb(0xFF00 + uint16(c.C))
 					return 8
 				}}
 			default: // 7
 				return Opcode{"LD A,(nn)", 3, func(c *CPU) int {
-					c.A = c.Bus.Read(c.fetch16())
+					c.A = c.rb(c.fetch16())
 					return 16
 				}}
 			}
@@ -346,6 +348,8 @@ func addSPe8(c *CPU) int {
 	cy := b2i8((sp&0xFF)+(uint16(byte(e))&0xFF) > 0xFF)
 	c.SP = uint16(int32(sp) + int32(e))
 	c.setFlags(0, 0, h, cy)
+	c.tick() // internal: two extra M-cycles to actually apply the result to SP
+	c.tick()
 	return 16
 }
 
@@ -356,5 +360,6 @@ func ldHLSPe8(c *CPU) int {
 	cy := b2i8((sp&0xFF)+(uint16(byte(e))&0xFF) > 0xFF)
 	c.SetHL(uint16(int32(sp) + int32(e)))
 	c.setFlags(0, 0, h, cy)
+	c.tick() // internal: applying the result to HL
 	return 12
 }

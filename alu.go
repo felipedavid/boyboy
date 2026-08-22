@@ -38,6 +38,7 @@ func ld16(dst, src operand16, cycles int) func(c *CPU) int {
 func inc16(op operand16) func(c *CPU) int {
 	return func(c *CPU) int {
 		op.set(c, op.get(c)+1)
+		c.tick() // 16-bit register write has no bus access of its own
 		return 8
 	}
 }
@@ -45,6 +46,7 @@ func inc16(op operand16) func(c *CPU) int {
 func dec16(op operand16) func(c *CPU) int {
 	return func(c *CPU) int {
 		op.set(c, op.get(c)-1)
+		c.tick()
 		return 8
 	}
 }
@@ -59,6 +61,7 @@ func addHL16(src operand16) func(c *CPU) int {
 		cy := b2i8(result > 0xFFFF)
 		c.SetHL(uint16(result))
 		c.setFlags(-1, 0, h, cy)
+		c.tick()
 		return 8
 	}
 }
@@ -283,7 +286,9 @@ func set(n byte, op operand8, cycles int) func(c *CPU) int {
 
 func push(op operand16) func(c *CPU) int {
 	return func(c *CPU) int {
-		c.push16(op.get(c))
+		v := op.get(c)
+		c.tick() // internal delay before the two pushes
+		c.push16(v)
 		return 16
 	}
 }
@@ -302,6 +307,7 @@ func jr(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 		e := int8(c.fetch8())
 		if c8 == nil || c8(c) {
 			c.PC = uint16(int32(c.PC) + int32(e))
+			c.tick() // internal: adding the offset to PC
 			return takenCycles
 		}
 		return notTakenCycles
@@ -313,6 +319,7 @@ func jp(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 		nn := c.fetch16()
 		if c8 == nil || c8(c) {
 			c.PC = nn
+			c.tick() // internal: loading PC
 			return takenCycles
 		}
 		return notTakenCycles
@@ -323,6 +330,7 @@ func call(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 	return func(c *CPU) int {
 		nn := c.fetch16()
 		if c8 == nil || c8(c) {
+			c.tick() // internal delay before the two pushes
 			c.push16(c.PC)
 			c.PC = nn
 			return takenCycles
@@ -333,8 +341,12 @@ func call(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 
 func ret(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 	return func(c *CPU) int {
+		if c8 != nil {
+			c.tick() // conditional RET always spends a cycle checking cc
+		}
 		if c8 == nil || c8(c) {
 			c.PC = c.pop16()
+			c.tick() // internal: loading PC
 			return takenCycles
 		}
 		return notTakenCycles
@@ -343,6 +355,7 @@ func ret(c8 condFn, takenCycles, notTakenCycles int) func(c *CPU) int {
 
 func rst(vector uint16) func(c *CPU) int {
 	return func(c *CPU) int {
+		c.tick() // internal delay before the two pushes
 		c.push16(c.PC)
 		c.PC = vector
 		return 16
