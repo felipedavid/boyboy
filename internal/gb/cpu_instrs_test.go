@@ -66,18 +66,9 @@ func runBlarggROM(t *testing.T, romPath string) {
 	if err != nil {
 		t.Fatalf("NewCartridge: %v", err)
 	}
-	bus := &Bus{Cart: cart}
-	cpu := NewCPU(bus)
-
-	// Post-boot DMG register state (Milestone 5 will make this the real
-	// skip-boot init; hardcoded here since these test ROMs detect hardware
-	// from the initial A register).
-	cpu.SetAF(0x01B0)
-	cpu.SetBC(0x0013)
-	cpu.SetDE(0x00D8)
-	cpu.SetHL(0x014D)
-	cpu.SP = 0xFFFE
-	cpu.PC = 0x0100
+	gameboy := NewGameBoy(cart)
+	gameboy.SkipBootROM()
+	bus, cpu := gameboy.Bus, gameboy.CPU
 
 	var output strings.Builder
 	const maxCycles = 200_000_000 // generous; a real run finishes in a fraction of this
