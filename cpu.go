@@ -66,10 +66,3 @@ func (c *CPU) setFlags(z, n, h, cy int8) {
 		c.setFlag(FlagC, cy != 0)
 	}
 }
-
-func b2i8(b bool) int8 {
-	if b {
-		return 1
-	}
-	return 0
-}
