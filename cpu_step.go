@@ -1,7 +1,29 @@
 package main
 
+// tick advances every other timed component (the timer now, PPU/APU later)
+// by one M-cycle with no bus access -- an "internal" cycle real hardware
+// spends deciding/computing rather than touching memory.
+func (c *CPU) tick() { c.Bus.Tick(4) }
+
+// rb and wb are the CPU's only bus accessors during instruction execution:
+// each one is exactly one M-cycle, ticked at the moment it happens. This is
+// what makes Bus state (DIV/TIMA, later PPU) advance in the hardware-accurate
+// position *within* an instruction, not just by the right total afterward --
+// required for Blargg's mem_timing, which uses the timer as a reference
+// clock to check exactly when in an instruction a memory access lands.
+func (c *CPU) rb(addr uint16) byte {
+	v := c.Bus.Read(addr)
+	c.tick()
+	return v
+}
+
+func (c *CPU) wb(addr uint16, v byte) {
+	c.Bus.Write(addr, v)
+	c.tick()
+}
+
 func (c *CPU) fetch8() byte {
-	v := c.Bus.Read(c.PC)
+	v := c.rb(c.PC)
 	c.PC++
 	return v
 }
@@ -14,15 +36,15 @@ func (c *CPU) fetch16() uint16 {
 
 func (c *CPU) push16(v uint16) {
 	c.SP--
-	c.Bus.Write(c.SP, byte(v>>8))
+	c.wb(c.SP, byte(v>>8))
 	c.SP--
-	c.Bus.Write(c.SP, byte(v))
+	c.wb(c.SP, byte(v))
 }
 
 func (c *CPU) pop16() uint16 {
-	lo := c.Bus.Read(c.SP)
+	lo := c.rb(c.SP)
 	c.SP++
-	hi := c.Bus.Read(c.SP)
+	hi := c.rb(c.SP)
 	c.SP++
 	return uint16(hi)<<8 | uint16(lo)
 }
@@ -49,6 +71,7 @@ func (c *CPU) Step() int {
 	var cycles int
 	switch {
 	case c.Halted && pending == 0:
+		c.tick()
 		cycles = 4
 	default:
 		if c.Halted {
@@ -72,16 +95,19 @@ func (c *CPU) Step() int {
 		c.IME = true
 	}
 
-	// Every other timed component (timer now, PPU/APU later) advances in
-	// lockstep with the CPU here, so Step stays the single atomic unit a
-	// debugger steps the whole machine by -- not just the CPU.
-	c.Bus.Tick(cycles)
+	// Ticking already happened inline (via rb/wb/tick) as each M-cycle of
+	// the instruction/interrupt-dispatch/halt-idle actually occurred above,
+	// so Bus state is already advanced by the time we get here -- no lump
+	// tick needed (or wanted: it would double-tick and desync DIV/TIMA).
 	return cycles
 }
 
 func (c *CPU) serviceInterrupt(pending byte) int {
 	c.IME = false
 	c.Halted = false
+
+	c.tick() // 2 internal M-cycles before the push (branch/decision)
+	c.tick()
 
 	bit := 0
 	for ; bit < 5; bit++ {
@@ -91,8 +117,9 @@ func (c *CPU) serviceInterrupt(pending byte) int {
 	}
 	c.Bus.IO[ioIF] &^= 1 << bit
 
-	c.push16(c.PC)
+	c.push16(c.PC) // 2 M-cycles
 	c.PC = interruptVectors[bit]
+	c.tick() // 1 internal M-cycle loading PC with the vector
 
 	return 20
 }
