@@ -22,7 +22,7 @@ func TestBusRoundTrip(t *testing.T) {
 		{"VRAM", 0x8000},
 		{"WRAM", 0xC000},
 		{"OAM", 0xFE00},
-		{"IO", 0xFF10}, // a plain passthrough IO register (0xFF00/0xFF41/0xFF44 are special-cased)
+		{"IO", 0xFF50}, // a plain passthrough IO register (0xFF00/0xFF10-0xFF3F/0xFF41/0xFF44 are special-cased)
 		{"HRAM", 0xFF80},
 		{"IE", 0xFFFF},
 	}
