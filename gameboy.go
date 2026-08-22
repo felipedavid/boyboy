@@ -2,8 +2,10 @@ package main
 
 type GameBoy struct {
 	Bus *Bus
+	CPU *CPU
 }
 
 func NewGameBoy(cart *Cartridge) *GameBoy {
-	return &GameBoy{Bus: &Bus{Cart: cart}}
+	bus := &Bus{Cart: cart}
+	return &GameBoy{Bus: bus, CPU: NewCPU(bus)}
 }
