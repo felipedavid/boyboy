@@ -1,4 +1,4 @@
-package main
+package gb
 
 type GameBoy struct {
 	Bus *Bus

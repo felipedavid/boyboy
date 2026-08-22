@@ -1,4 +1,4 @@
-package main
+package gb
 
 // Flags in F, the low nibble of which is always zero.
 const (

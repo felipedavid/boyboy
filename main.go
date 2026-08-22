@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/felipedavid/boyboy/internal/gb"
 )
 
 func main() {
@@ -26,7 +28,7 @@ func main() {
 		os.Exit(-1)
 	}
 
-	cartridge, err := NewCartridge(rom, savedRAM)
+	cartridge, err := gb.NewCartridge(rom, savedRAM)
 	if err != nil {
 		fmt.Println("Unable to load cartridge:", err)
 		os.Exit(-1)

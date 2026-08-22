@@ -1,4 +1,4 @@
-package main
+package gb
 
 // operand8 and operand16 abstract "where does this instruction's data come
 // from/go to" (a register, (HL), an immediate, ...) so the same executor
@@ -26,8 +26,8 @@ var (
 
 	// (HL) — the memory byte pointed to by HL.
 	opHLind = operand8{
-		func(c *CPU) byte { return c.Bus.Read(c.HL()) },
-		func(c *CPU, v byte) { c.Bus.Write(c.HL(), v) },
+		func(c *CPU) byte { return c.rb(c.HL()) },
+		func(c *CPU, v byte) { c.wb(c.HL(), v) },
 	}
 
 	// 8-bit immediate, fetched (and PC-advanced) when read.

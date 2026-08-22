@@ -1,4 +1,4 @@
-package main
+package gb
 
 import (
 	"os"
@@ -19,10 +19,7 @@ func TestBlarggCPUInstrs(t *testing.T) {
 		skip string // non-empty: skip with this reason regardless of ROM presence
 	}{
 		{name: "01-special", file: "01-special.gb"},
-		{
-			name: "02-interrupts", file: "02-interrupts.gb",
-			skip: "requires TIMA/timer interrupt (Milestone 3); currently fails with \"Timer doesn't work\"",
-		},
+		{name: "02-interrupts", file: "02-interrupts.gb"},
 		{name: "03-op sp,hl", file: "03-op sp,hl.gb"},
 		{name: "04-op r,imm", file: "04-op r,imm.gb"},
 		{name: "05-op rp", file: "05-op rp.gb"},
@@ -39,17 +36,22 @@ func TestBlarggCPUInstrs(t *testing.T) {
 			if tt.skip != "" {
 				t.Skip(tt.skip)
 			}
-			runBlarggROM(t, "roms/test/"+tt.file)
+			runBlarggROM(t, "../../roms/test/"+tt.file)
 		})
 	}
 }
 
-// TestBlarggCPUInstrsCombined runs the combined ROM PLAN.md names directly.
-// Skipped until Milestone 3: its internal runner blocks on the same timer
-// gap as 02-interrupts above, so it never reaches the later sub-tests.
+// TestBlarggCPUInstrsCombined runs the combined ROM PLAN.md names directly,
+// exercising all 11 sub-tests back to back sharing CPU state. All 11 pass
+// individually (see TestBlarggCPUInstrs), but the combined runner hangs
+// after printing "11" with no result -- pre-existing, unrelated to the
+// timer/interrupt work here (it also hung before the timer existed, just
+// earlier, on 02). Left skipped pending investigation; suspect the shared
+// MBC1 bank-switched state or the combined runner's own test-11 harness,
+// not the CPU core (individual ROMs, including 11, pass standalone).
 func TestBlarggCPUInstrsCombined(t *testing.T) {
-	t.Skip("blocked on Milestone 3 timer, see TestBlarggCPUInstrs/02-interrupts")
-	runBlarggROM(t, "roms/test/cpu_instrs.gb")
+	t.Skip("combined runner hangs after test 11 despite all 11 sub-tests passing individually; needs separate investigation")
+	runBlarggROM(t, "../../roms/test/cpu_instrs.gb")
 }
 
 func runBlarggROM(t *testing.T, romPath string) {
