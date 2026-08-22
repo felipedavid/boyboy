@@ -18,6 +18,18 @@ const cyclesPerFrame = 70224
 
 const windowScale = 4
 
+// audioSampleRate must match internal/gb's apuSampleRate -- Bus.DrainAudio
+// produces samples at that fixed rate.
+const audioSampleRate = 44100
+
+// audioStreamBufferFrames is the fixed chunk size (in stereo frames) fed to
+// raylib's audio stream each push. Bus.DrainAudio's per-frame sample count
+// varies slightly (the resampler doesn't divide the video frame evenly), so
+// drained samples are queued and only pushed in these fixed-size chunks --
+// pushing arbitrarily-sized chunks against a fixed-size ring buffer is what
+// produces raylib's "Buffer not available for updating" warning/glitches.
+const audioStreamBufferFrames = 2048
+
 // keymap maps host keyboard keys to Game Boy buttons.
 var keymap = map[int32]gb.Button{
 	rl.KeyRight:     gb.ButtonRight,
@@ -89,6 +101,17 @@ func main() {
 	dest := rl.Rectangle{Width: float32(gb.ScreenW * windowScale), Height: float32(gb.ScreenH * windowScale)}
 	src := rl.Rectangle{Width: float32(gb.ScreenW), Height: float32(gb.ScreenH)}
 
+	rl.SetAudioStreamBufferSizeDefault(audioStreamBufferFrames * 2)
+	rl.InitAudioDevice()
+	defer rl.CloseAudioDevice()
+
+	audioStream := rl.LoadAudioStream(audioSampleRate, 32, 2) // 32-bit float, stereo
+	defer rl.UnloadAudioStream(audioStream)
+	rl.PlayAudioStream(audioStream)
+
+	var audioQueue []float32
+	const audioChunkLen = audioStreamBufferFrames * 2 // stereo-interleaved
+
 	for !rl.WindowShouldClose() {
 		for key, btn := range keymap {
 			gameboy.Bus.SetButton(btn, rl.IsKeyDown(key))
@@ -100,6 +123,12 @@ func main() {
 
 		fillPixels(pixels, &gameboy.Bus.Framebuffer)
 		rl.UpdateTexture(tex, pixels)
+
+		audioQueue = append(audioQueue, gameboy.Bus.DrainAudio()...)
+		for len(audioQueue) >= audioChunkLen && rl.IsAudioStreamProcessed(audioStream) {
+			rl.UpdateAudioStream(audioStream, audioQueue[:audioChunkLen])
+			audioQueue = audioQueue[audioChunkLen:]
+		}
 
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.Black)
