@@ -1,5 +1,5 @@
 package main
 
 type GameBoy struct {
-	Cart Cartridge
+	Cart *Cartridge
 }

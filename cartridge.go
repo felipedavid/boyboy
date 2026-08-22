@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 )
@@ -42,7 +41,10 @@ type Cartridge struct {
 	MBC3
 }
 
-func NewCartridge(rom []byte) (*Cartridge, error) {
+// NewCartridge builds a Cartridge from ROM bytes. savedRAM, if non-nil, seeds
+// battery-backed RAM (e.g. loaded from a .sav file) and must match the
+// cartridge's declared RAM size; pass nil for a fresh cartridge.
+func NewCartridge(rom []byte, savedRAM []byte) (*Cartridge, error) {
 	header, err := ParseROMHeader(rom)
 	if err != nil {
 		return nil, err
@@ -50,9 +52,17 @@ func NewCartridge(rom []byte) (*Cartridge, error) {
 
 	fmt.Println(header)
 
+	ram := make([]byte, header.RAMSize.Bytes())
+	if savedRAM != nil {
+		if len(savedRAM) != len(ram) {
+			return nil, fmt.Errorf("save file size mismatch: got %d bytes, want %d", len(savedRAM), len(ram))
+		}
+		copy(ram, savedRAM)
+	}
+
 	return &Cartridge{
 		ROM:        rom,
-		RAM:        make([]byte, header.RAMSize.Bytes()),
+		RAM:        ram,
 		Type:       header.CartridgeType,
 		hasBattery: batteryBackedTypes()[header.CartridgeType],
 		MBC3: MBC3{
@@ -62,29 +72,19 @@ func NewCartridge(rom []byte) (*Cartridge, error) {
 }
 
 func (c *Cartridge) String() string {
-	return fmt.Sprintf("%+v", *c)
-}
-
-// LoadRAM restores battery-backed RAM from a save file. Missing file is not
-// an error (fresh cartridge); no-op for cartridges without battery-backed RAM.
-func (c *Cartridge) LoadRAM(path string) error {
-	if !c.hasBattery || len(c.RAM) == 0 {
-		return nil
-	}
-
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-
-	if len(data) != len(c.RAM) {
-		return fmt.Errorf("save file size mismatch: got %d bytes, want %d", len(data), len(c.RAM))
-	}
-
-	copy(c.RAM, data)
-	return nil
+	return fmt.Sprintf(
+		"Cartridge:\n"+
+			"  Type:        %s\n"+
+			"  Battery:     %t\n"+
+			"  ROM:         %d bytes\n"+
+			"  RAM:         %d bytes\n"+
+			"  ROM Bank:    %d\n"+
+			"  RAM Bank:    %d\n"+
+			"  RAM Enabled: %t\n"+
+			"  RTC Select:  %t",
+		c.Type, c.hasBattery, len(c.ROM), len(c.RAM),
+		c.MBC3.ROMBank, c.MBC3.RAMBank, c.MBC3.RAMEnabled, c.MBC3.RTCSelected,
+	)
 }
 
 // SaveRAM persists battery-backed RAM to a save file; no-op for cartridges

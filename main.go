@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,20 +18,25 @@ func main() {
 		os.Exit(-1)
 	}
 
-	cartridge, err := NewCartridge(rom)
-	if err != nil {
-		os.Exit(-1)
-	}
-
-	if err := cartridge.LoadRAM(saveFile); err != nil {
+	savedRAM, err := os.ReadFile(saveFile)
+	if errors.Is(err, os.ErrNotExist) {
+		savedRAM = nil
+	} else if err != nil {
 		fmt.Println("Unable to load save file:", err)
 		os.Exit(-1)
 	}
+
+	cartridge, err := NewCartridge(rom, savedRAM)
+	if err != nil {
+		fmt.Println("Unable to load cartridge:", err)
+		os.Exit(-1)
+	}
+
 	defer func() {
 		if err := cartridge.SaveRAM(saveFile); err != nil {
 			fmt.Println("Unable to write save file:", err)
 		}
 	}()
 
-	fmt.Printf("%+v", cartridge)
+	fmt.Println(cartridge)
 }
