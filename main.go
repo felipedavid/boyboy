@@ -1,0 +1,36 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	romFile := "./roms/pkm_red.gb"
+	saveFile := strings.TrimSuffix(romFile, filepath.Ext(romFile)) + ".sav"
+
+	rom, err := os.ReadFile(romFile)
+	if err != nil {
+		fmt.Println("Unable to read file")
+		os.Exit(-1)
+	}
+
+	cartridge, err := NewCartridge(rom)
+	if err != nil {
+		os.Exit(-1)
+	}
+
+	if err := cartridge.LoadRAM(saveFile); err != nil {
+		fmt.Println("Unable to load save file:", err)
+		os.Exit(-1)
+	}
+	defer func() {
+		if err := cartridge.SaveRAM(saveFile); err != nil {
+			fmt.Println("Unable to write save file:", err)
+		}
+	}()
+
+	fmt.Printf("%+v", cartridge)
+}
